@@ -3,6 +3,8 @@ __pycache__/
 .venv/
 pipeline/candidate*.ttf
 pipeline/check.ttf
+pipeline/check-*.ttf
 pipeline/buildcheck.ttf
 pipeline/report-*.json
 pipeline/glyph-log-*.json
+pipeline/variants-report.json

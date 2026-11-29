@@ -1233,6 +1233,47 @@ def _init():
     _components = reference_components(_font)
 
 
+def repair_shoulder(rings, src_lines):
+    """Recover a rectangular projection above a 45-degree shoulder."""
+    updated = []
+    changes = 0
+    for ring in rings:
+        result = list(ring)
+        for swap in (False, True):
+            for sx in (-1, 1):
+                for sy in (-1, 1):
+                    def transform(p):
+                        x, y = (p[1], p[0]) if swap else p
+                        return (sx*x, sy*y)
+                    def restore(p):
+                        x, y = sx*p[0], sy*p[1]
+                        return (y, x) if swap else (x, y)
+                    points = [transform(p) for p in result]
+                    lines = [(transform(a), transform(b)) for a,b in src_lines]
+                    for i in range(len(points)):
+                        a,b,c,d,e,f = [points[(i+k)%len(points)] for k in range(6)]
+                        if not (a[0] < c[0] < b[0] == e[0] == f[0]
+                                and a[1] < b[1] == c[1] < d[1] == e[1] < f[1]
+                                and 5 <= b[0]-c[0] <= 30 and 5 <= d[0]-c[0] <= 20
+                                and 8 <= d[1]-c[1] <= 35 and 30 <= c[0]-a[0] <= 130
+                                and abs((b[0]-a[0])-(b[1]-a[1])) <= 15):
+                            continue
+                        if not any(p[0] == q[0] == c[0] and abs(q[1]-p[1]) >= 30
+                                   and min(abs(p[1]-f[1]),abs(q[1]-f[1])) <= 40 for p,q in lines):
+                            continue
+                        corner=(c[0],a[1]+c[0]-a[0])
+                        if not a[1] < corner[1] < e[1]:
+                            continue
+                        cycle=points[i:]+points[:i]
+                        candidate=[a,corner,(c[0],e[1]),e]+cycle[5:]
+                        if LinearRing(candidate).is_simple:
+                            result=[restore(p) for p in candidate]
+                            changes += 1
+                            break
+        updated.append(result)
+    return updated, changes
+
+
 def convert_glyph(name):
     gs = _font.getGlyphSet()
     pen = Segments(gs)
@@ -1308,6 +1349,7 @@ def convert_glyph(name):
         ('parallel', lambda r: parallel_strokes(r, src_lines)),
         ('pointed', lambda r: pointed_counter_ends(r, src_rings)),
         ('axis2', lambda r: (axis_align(r, lx, ly, src_lines), 0)),
+        ('shoulder', lambda r: repair_shoulder(r, src_lines)),
     ]
     rank = {'ok': 0, 'touch': 1, 'overlap': 2, 'invalid': 3}
     for tag, fn in stages:
@@ -1318,6 +1360,7 @@ def convert_glyph(name):
             continue
         rings, state = new, ns
         if tag == 'parallel' and count: log['parallel-stroke'] += count
+        if tag == 'shoulder' and count: log['rectangular-shoulder'] += count
     for comp in _components:
         new, n = comp.apply(contours, rings)
         if n:
@@ -1556,13 +1599,16 @@ def main():
         if n in src_vm:
             vadv, tsb = font['vmtx'][n]
             font['vmtx'][n] = (vadv, src_vm[n] - g.yMax)
-    replacements = {1: 'WD-XL Square JIS90', 2: 'Regular',
-                    3: 'WD-XL Square JIS90 Regular 0.1',
-                    4: 'WD-XL Square JIS90 Regular', 6: 'WDXLSquareJIS90-Regular',
-                    16: 'WD-XL Square JIS90', 17: 'Regular'}
+    replacements = {1: 'WD-XL Gripfont JIS90', 2: 'Regular',
+                    3: 'WD-XL Gripfont JIS90 Regular 0.1',
+                    4: 'WD-XL Gripfont JIS90 Regular', 6: 'WDXLGripfontJIS90-Regular',
+                    16: 'WD-XL Gripfont JIS90', 17: 'Regular'}
     for record in font['name'].names:
         if record.nameID in replacements:
             record.string = replacements[record.nameID].encode(record.getEncoding(), errors='replace')
+    for lang_id, family in ((0x411, '渋水字'), (0x404, '澀水字'), (0xC04, '澀水字'), (0x804, '涩水字')):
+        for name_id, value in {1: family+' JIS90', 4: family+' JIS90 Regular', 16: family+' JIS90'}.items():
+            font['name'].setName(value, name_id, 3, 1, lang_id)
     font.save(out)
     # ------------------------------------------------ validation report
     src = TTFont(SOURCE); new = TTFont(out)
@@ -1571,7 +1617,7 @@ def main():
     rep['glyph_order_identical'] = new.getGlyphOrder() == src.getGlyphOrder()
     rep['advances_identical'] = all(new['hmtx'][n][0] == src['hmtx'][n][0] for n in src.getGlyphOrder()) and \
         all(new['vmtx'][n][0] == src['vmtx'][n][0] for n in src.getGlyphOrder())
-    rep['name_matches_project'] = new['name'].getDebugName(1) == 'WD-XL Square JIS90'
+    rep['name_matches_project'] = new['name'].getDebugName(1) == 'WD-XL Gripfont JIS90'
     rep['family_name'] = new['name'].getDebugName(1)
     rep['gsub_gpos_identical'] = all(new[t].compile(new) == src[t].compile(src) for t in ('GSUB', 'GPOS'))
     curves = sum(1 for n in names if any(not (f & 1) for f in new['glyf'][n].flags))
@@ -1610,7 +1656,7 @@ def main():
     tag = 'only' if only else 'full'
     (HERE / f'report-{tag}.json').write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding='utf-8')
     (HERE / f'glyph-log-{tag}.json').write_text(json.dumps(per, ensure_ascii=False), encoding='utf-8')
-    print(json.dumps(rep, ensure_ascii=False, indent=1))
+    print(json.dumps(rep, ensure_ascii=True, indent=1))
 
 
 if __name__ == '__main__':

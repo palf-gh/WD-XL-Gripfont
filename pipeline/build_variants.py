@@ -1,0 +1,91 @@
+"""Create locale variants from the shared, already transformed outlines."""
+from pathlib import Path
+import argparse
+import copy
+import hashlib
+import json
+from fontTools.ttLib import TTFont
+
+ROOT = Path(__file__).resolve().parent.parent
+FONT_DIR = ROOT / 'fonts/TTF'
+EDITIONS = {
+    'JIS83': ('JPN', 'JIS83'),
+    'JIS90': ('JPS', 'JIS90'),
+    'JIS2004': ('JPN', 'JIS2004'),
+    'SC': ('SC', 'SC'),
+    'TC': ('TC', 'TC'),
+}
+
+def apply_names(font, suffix):
+    english = f'WD-XL Gripfont {suffix}'
+    postscript = f'WDXLGripfont{suffix}-Regular'
+    fields = {1: english, 2: 'Regular', 3: f'{english} Regular 0.1',
+              4: f'{english} Regular', 6: postscript, 16: english, 17: 'Regular'}
+    for record in font['name'].names:
+        if record.nameID in fields:
+            record.string = fields[record.nameID].encode(record.getEncoding(), errors='replace')
+    for lang_id, family in ((0x411, '渋水字'), (0x404, '澀水字'), (0xC04, '澀水字'), (0x804, '涩水字')):
+        local = f'{family} {suffix}'
+        for name_id, value in ((1, local), (4, f'{local} Regular'), (16, local)):
+            font['name'].setName(value, name_id, 3, 1, lang_id)
+
+def jis83_map(font):
+    table = font['GSUB'].table
+    indices = {i for rec in table.FeatureList.FeatureRecord if rec.FeatureTag == 'jp83'
+               for i in rec.Feature.LookupListIndex}
+    if not indices:
+        raise ValueError('The original font does not contain the jp83 feature')
+    mapping = {}
+    for index in sorted(indices):
+        lookup = table.LookupList.Lookup[index]
+        if lookup.LookupType != 1:
+            raise ValueError('Unexpected jp83 lookup type')
+        for subtable in lookup.SubTable:
+            mapping.update(subtable.mapping)
+    return mapping
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--input', type=Path, default=ROOT/'pipeline/candidate.ttf')
+    args = parser.parse_args()
+    transformed = TTFont(args.input)
+    jps = TTFont(FONT_DIR/'WD-XLLubrifontJPS-Regular.ttf')
+    output = {}
+    for label, (source_label, suffix) in EDITIONS.items():
+        source_path = FONT_DIR/f'WD-XLLubrifont{source_label}-Regular.ttf'
+        font = TTFont(source_path)
+        if font.getGlyphOrder() != transformed.getGlyphOrder():
+            raise ValueError(f'{label}: glyph order differs from transformed font')
+        if font.reader['glyf'] != jps.reader['glyf']:
+            raise ValueError(f'{label}: source outlines differ from JPS')
+        if font['hmtx'].metrics != jps['hmtx'].metrics or font['vmtx'].metrics != jps['vmtx'].metrics:
+            raise ValueError(f'{label}: source metrics differ from JPS')
+        original_map = dict(font.getBestCmap())
+        substitutions = jis83_map(font) if label == 'JIS83' else {}
+        if substitutions:
+            for table in font['cmap'].tables:
+                if table.isUnicode() and table.format != 14:
+                    table.cmap = {code: substitutions.get(glyph, glyph) for code, glyph in table.cmap.items()}
+        expected_map = {code: substitutions.get(glyph, glyph) for code, glyph in original_map.items()}
+        for tag in ('glyf', 'hmtx', 'vmtx'):
+            font[tag] = copy.deepcopy(transformed[tag])
+        apply_names(font, suffix)
+        destination = FONT_DIR/f'WD-XLGripfont{suffix}-Regular.ttf'
+        temporary = destination.with_suffix('.tmp')
+        font.save(temporary)
+        check = TTFont(temporary)
+        if check.getBestCmap() != expected_map:
+            raise ValueError(f'{label}: generated cmap does not match expected mapping')
+        for tag in ('GSUB', 'GPOS'):
+            if check[tag].compile(check) != font[tag].compile(font):
+                raise ValueError(f'{label}: {tag} changed')
+        temporary.replace(destination)
+        output[label] = {'filename': destination.name, 'glyphs': len(check.getGlyphOrder()),
+                         'characters': len(expected_map),
+                         'jis83_default_changes': sum(original_map[c] != g for c,g in expected_map.items()),
+                         'sha256': hashlib.sha256(destination.read_bytes()).hexdigest()}
+        print(label, output[label]['characters'], output[label]['jis83_default_changes'])
+    (ROOT/'pipeline/variants-report.json').write_text(json.dumps(output, indent=2), encoding='utf-8')
+
+if __name__ == '__main__':
+    main()
