@@ -1,6 +1,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+.upstream-cache/
 pipeline/candidate*.ttf
 pipeline/check.ttf
 pipeline/check-*.ttf

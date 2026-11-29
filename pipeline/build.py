@@ -40,7 +40,8 @@ from shapely.validation import make_valid
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-SOURCE = ROOT / 'fonts/TTF/WD-XLLubrifontJPS-Regular.ttf'
+UPSTREAM = Path(os.environ.get('GRIPFONT_UPSTREAM_DIR', ROOT / '.upstream-cache/fonts'))
+SOURCE = UPSTREAM / 'TTF/WD-XLLubrifontJPS-Regular.ttf'
 sys.path.insert(0, str(HERE))
 from designs import DESIGNS, COMPONENTS  # noqa: E402
 
@@ -1599,15 +1600,15 @@ def main():
         if n in src_vm:
             vadv, tsb = font['vmtx'][n]
             font['vmtx'][n] = (vadv, src_vm[n] - g.yMax)
-    replacements = {1: 'WD-XL Gripfont JIS90', 2: 'Regular',
-                    3: 'WD-XL Gripfont JIS90 Regular 0.1',
-                    4: 'WD-XL Gripfont JIS90 Regular', 6: 'WDXLGripfontJIS90-Regular',
-                    16: 'WD-XL Gripfont JIS90', 17: 'Regular'}
+    replacements = {1: 'WD-XL Gripfont JP S', 2: 'Regular',
+                    3: 'WD-XL Gripfont JP S Regular 0.1',
+                    4: 'WD-XL Gripfont JP S', 6: 'WD-XLGripfontJPS-Regular',
+                    16: 'WD-XL Gripfont JP S', 17: 'Regular'}
     for record in font['name'].names:
         if record.nameID in replacements:
             record.string = replacements[record.nameID].encode(record.getEncoding(), errors='replace')
     for lang_id, family in ((0x411, '渋水字'), (0x404, '澀水字'), (0xC04, '澀水字'), (0x804, '涩水字')):
-        for name_id, value in {1: family+' JIS90', 4: family+' JIS90 Regular', 16: family+' JIS90'}.items():
+        for name_id, value in {1: family+' JP S', 4: family+' JP S', 16: family+' JP S'}.items():
             font['name'].setName(value, name_id, 3, 1, lang_id)
     font.save(out)
     # ------------------------------------------------ validation report
@@ -1617,7 +1618,7 @@ def main():
     rep['glyph_order_identical'] = new.getGlyphOrder() == src.getGlyphOrder()
     rep['advances_identical'] = all(new['hmtx'][n][0] == src['hmtx'][n][0] for n in src.getGlyphOrder()) and \
         all(new['vmtx'][n][0] == src['vmtx'][n][0] for n in src.getGlyphOrder())
-    rep['name_matches_project'] = new['name'].getDebugName(1) == 'WD-XL Gripfont JIS90'
+    rep['name_matches_project'] = new['name'].getDebugName(1) == 'WD-XL Gripfont JP S'
     rep['family_name'] = new['name'].getDebugName(1)
     rep['gsub_gpos_identical'] = all(new[t].compile(new) == src[t].compile(src) for t in ('GSUB', 'GPOS'))
     curves = sum(1 for n in names if any(not (f & 1) for f in new['glyf'][n].flags))

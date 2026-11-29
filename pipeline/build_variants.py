@@ -4,29 +4,30 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parent.parent
 FONT_DIR = ROOT / 'fonts/TTF'
 EDITIONS = {
-    'JIS83': ('JPN', 'JIS83'),
-    'JIS90': ('JPS', 'JIS90'),
-    'JIS2004': ('JPN', 'JIS2004'),
-    'SC': ('SC', 'SC'),
-    'TC': ('TC', 'TC'),
+    'JP83': ('JPN', 'JP83', 'JP 83'),
+    'JPS': ('JPS', 'JPS', 'JP S'),
+    'JPN': ('JPN', 'JPN', 'JP N'),
+    'SC': ('SC', 'SC', 'SC'),
+    'TC': ('TC', 'TC', 'TC'),
 }
 
-def apply_names(font, suffix):
-    english = f'WD-XL Gripfont {suffix}'
-    postscript = f'WDXLGripfont{suffix}-Regular'
+def apply_names(font, suffix, family_suffix):
+    english = f'WD-XL Gripfont {family_suffix}'
+    postscript = f'WD-XLGripfont{suffix}-Regular'
     fields = {1: english, 2: 'Regular', 3: f'{english} Regular 0.1',
-              4: f'{english} Regular', 6: postscript, 16: english, 17: 'Regular'}
+              4: english, 6: postscript, 16: english, 17: 'Regular'}
     for record in font['name'].names:
         if record.nameID in fields:
             record.string = fields[record.nameID].encode(record.getEncoding(), errors='replace')
     for lang_id, family in ((0x411, '渋水字'), (0x404, '澀水字'), (0xC04, '澀水字'), (0x804, '涩水字')):
-        local = f'{family} {suffix}'
-        for name_id, value in ((1, local), (4, f'{local} Regular'), (16, local)):
+        local = f'{family} {family_suffix}'
+        for name_id, value in ((1, local), (4, local), (16, local)):
             font['name'].setName(value, name_id, 3, 1, lang_id)
 
 def jis83_map(font):
@@ -47,12 +48,14 @@ def jis83_map(font):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, default=ROOT/'pipeline/candidate.ttf')
+    parser.add_argument('--source-dir', type=Path, default=Path(os.environ.get('GRIPFONT_UPSTREAM_DIR', ROOT/'.upstream-cache/fonts')),
+                        help='Directory containing upstream TTF and OTF subdirectories')
     args = parser.parse_args()
     transformed = TTFont(args.input)
-    jps = TTFont(FONT_DIR/'WD-XLLubrifontJPS-Regular.ttf')
+    jps = TTFont(args.source_dir/'TTF/WD-XLLubrifontJPS-Regular.ttf')
     output = {}
-    for label, (source_label, suffix) in EDITIONS.items():
-        source_path = FONT_DIR/f'WD-XLLubrifont{source_label}-Regular.ttf'
+    for label, (source_label, suffix, family_suffix) in EDITIONS.items():
+        source_path = args.source_dir/'TTF'/f'WD-XLLubrifont{source_label}-Regular.ttf'
         font = TTFont(source_path)
         if font.getGlyphOrder() != transformed.getGlyphOrder():
             raise ValueError(f'{label}: glyph order differs from transformed font')
@@ -61,7 +64,7 @@ def main():
         if font['hmtx'].metrics != jps['hmtx'].metrics or font['vmtx'].metrics != jps['vmtx'].metrics:
             raise ValueError(f'{label}: source metrics differ from JPS')
         original_map = dict(font.getBestCmap())
-        substitutions = jis83_map(font) if label == 'JIS83' else {}
+        substitutions = jis83_map(font) if label == 'JP83' else {}
         if substitutions:
             for table in font['cmap'].tables:
                 if table.isUnicode() and table.format != 14:
@@ -69,7 +72,7 @@ def main():
         expected_map = {code: substitutions.get(glyph, glyph) for code, glyph in original_map.items()}
         for tag in ('glyf', 'hmtx', 'vmtx'):
             font[tag] = copy.deepcopy(transformed[tag])
-        apply_names(font, suffix)
+        apply_names(font, suffix, family_suffix)
         destination = FONT_DIR/f'WD-XLGripfont{suffix}-Regular.ttf'
         temporary = destination.with_suffix('.tmp')
         font.save(temporary)
