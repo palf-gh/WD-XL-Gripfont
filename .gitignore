@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+pipeline/candidate*.ttf
+pipeline/check.ttf
+pipeline/buildcheck.ttf
+pipeline/report-*.json
+pipeline/glyph-log-*.json

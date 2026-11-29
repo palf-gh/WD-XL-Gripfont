@@ -1,0 +1,4 @@
+fonttools>=4.54,<5
+numpy>=1.26,<3
+shapely>=2.0,<3
+Pillow>=10,<13

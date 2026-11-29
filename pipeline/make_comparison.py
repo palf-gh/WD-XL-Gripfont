@@ -1,0 +1,21 @@
+"""Generate the README comparison from the original and derived fonts."""
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / 'fonts/TTF/WD-XLLubrifontJPS-Regular.ttf'
+SQUARE = ROOT / 'fonts/TTF/WD-XLSquareJIS90-Regular.ttf'
+DESTINATION = ROOT / 'docs/comparison.png'
+CHARACTERS = '日本語文字水木学'
+size, cell = 130, 165
+image = Image.new('RGB', (cell * len(CHARACTERS), 380), 'white')
+draw = ImageDraw.Draw(image)
+label = ImageFont.truetype('DejaVuSans.ttf', 19)
+for row, (title, path) in enumerate((('WD-XL Lubrifont JPS', SOURCE), ('WD-XL Square JIS90', SQUARE))):
+    y = row * 190
+    font = ImageFont.truetype(str(path), size)
+    draw.text((8, y + 3), title, font=label, fill='#333333')
+    for index, char in enumerate(CHARACTERS):
+        draw.text((index * cell + 5, y + 20), char, font=font, fill='black')
+DESTINATION.parent.mkdir(parents=True, exist_ok=True)
+image.save(DESTINATION)
