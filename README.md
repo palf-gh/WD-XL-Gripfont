@@ -1,4 +1,4 @@
-# 渋水字 / WD-XL Gripfont / 澀水字 / 涩水字
+# WD-XL 摩油字 / WD-XL Gripfont
 
 [日本語](#日本語) · [English](#english) · [繁體中文](#繁體中文) · [简体中文](#简体中文)
 
@@ -6,7 +6,7 @@
 
 ## 日本語
 
-渋水字（WD-XL Gripfont）は、[WD-XL 滑油字 / WD-XL Lubrifont](https://github.com/NightFurySL2001/WD-XL-font) の丸みや墨溜まりを取り除き、水平・垂直の輪郭を中心に再構成した実験的な派生フォントです。斜め画や45°の面取りを含みます。上段の比較は原本、下段は渋水字です。
+WD-XL 摩油字（WD-XL Gripfont）は、[WD-XL 滑油字 / WD-XL Lubrifont](https://github.com/NightFurySL2001/WD-XL-font) の丸みや墨溜まりを取り除き、水平・垂直の輪郭を中心に再構成した実験的な派生フォントです。斜め画や45°の面取りを含みます。上段の比較は原本、下段は摩油字です。
 
 フォントは開発途中です。一点で接する輪郭や、元の直線では説明できない斜め辺の検査候補が残っています。全字形の目視確認は完了していません。
 
@@ -18,7 +18,7 @@
 - SC（简体中文）— [TTF](fonts/TTF/WD-XLGripfontSC-Regular.ttf) · [OTF](fonts/OTF/WD-XLGripfontSC-Regular.otf)
 - TC（繁體中文）— [TTF](fonts/TTF/WD-XLGripfontTC-Regular.ttf) · [OTF](fonts/OTF/WD-XLGripfontTC-Regular.otf)
 
-５版を収めた [TTC](fonts/WD-XLGripfont.ttc) も用意しています。JP 83はJP Nの文字マップに原本の `jp83` 置換を適用した版です。JP Nと既定字形が異なるのは２文字です。各版のファミリー名は、日本語で「渋水字」、繁體中文で「澀水字」、简体中文で「涩水字」、英語で「WD-XL Gripfont」に版名を付けたものです。
+５版を収めた [TTC](fonts/WD-XLGripfont.ttc) も用意しています。JP 83はJP Nの文字マップに原本の `jp83` 置換を適用した版です。JP Nと既定字形が異なるのは２文字です。日本語と中国語のファミリー名は「WD-XL 摩油字」、英語は「WD-XL Gripfont」に版名を付けたものです。
 
 ### ビルド
 
@@ -37,7 +37,7 @@ python pipeline/check_formats.py
 
 上流のAFDKO・FontTools・gftoolsによるビルドを実行した場合、その出力にある `TTF/` と `OTF/` の親フォルダーを `GRIPFONT_UPSTREAM_DIR` 環境変数に指定できます。上流スクリプトは出力先の `fonts/` を作り直すため、**必ず別の作業コピーで実行してください**。このパイプラインは出力のグリフ順と元の輪郭・メトリクスの一致を検証します。上流の工程については [README.upstream.md](README.upstream.md) と [build_commands_mergeFonts.txt](sources/build_commands_mergeFonts.txt) を参照してください。
 
-`python pipeline/prepare_sources.py --source-files` を実行すると、上流のビルド用スクリプトと５つの入力フォントを `.upstream-cache/upstream-build/sources/` に用意できます。その隔離したディレクトリで上流の `build_mergeFont.sh` を実行し、生成された `.upstream-cache/upstream-build/fonts/` を `GRIPFONT_UPSTREAM_DIR` に指定すると、上流の生成工程から続けて渋水字をビルドできます。上流工程にはAFDKO、FontTools、gftools等が必要です。
+`python pipeline/prepare_sources.py --source-files` を実行すると、上流のビルド用スクリプトと５つの入力フォントを `.upstream-cache/upstream-build/sources/` に用意できます。その隔離したディレクトリで上流の `build_mergeFont.sh` を実行し、生成された `.upstream-cache/upstream-build/fonts/` を `GRIPFONT_UPSTREAM_DIR` に指定すると、上流の生成工程から続けて摩油字をビルドできます。上流工程にはAFDKO、FontTools、gftools等が必要です。
 
 `pipeline/designs.py` は手設計の字形・部品、`pipeline/components.py` は部品の照合です。生成時の検査結果は `pipeline/report-full.json`、各グリフの処理記録は `pipeline/glyph-log-full.json` に出力します。比較画像は `python pipeline/make_comparison.py` で再生成できます。[制作記録](PRODUCTION_LOG.md)もご覧ください。
 
@@ -51,7 +51,7 @@ To build, run the commands in the Japanese section above. The first script retri
 
 ## 繁體中文
 
-澀水字（WD-XL Gripfont）是 [WD-XL 滑油字](https://github.com/NightFurySL2001/WD-XL-font) 的實驗性衍生字型，以水平及垂直線條重建圓角與筆畫交接處，並保留斜畫和45°切角。上圖為原版，下圖為本字型。
+WD-XL 摩油字（WD-XL Gripfont）是 [WD-XL 滑油字](https://github.com/NightFurySL2001/WD-XL-font) 的實驗性衍生字型，以水平及垂直線條重建圓角與筆畫交接處，並保留斜畫和45°切角。上圖為原版，下圖為本字型。
 
 可下載 [TTF](fonts/TTF/)、[OTF](fonts/OTF/) 或包含五個版本的 [TTC](fonts/WD-XLGripfont.ttc)。TC 為繁體中文版，SC 為簡體中文版；JP S、JP N、JP 83 分別以 JIS90、JIS2004、JIS83 字形為預設。字型仍在開發，部分字形需要進一步檢查。
 
@@ -59,7 +59,7 @@ To build, run the commands in the Japanese section above. The first script retri
 
 ## 简体中文
 
-涩水字（WD-XL Gripfont）是 [WD-XL 滑油字](https://github.com/NightFurySL2001/WD-XL-font) 的实验性衍生字体，以水平和垂直线条重建圆角与笔画交接处，并保留斜画和45°切角。上图为原版，下图为本字体。
+WD-XL 摩油字（WD-XL Gripfont）是 [WD-XL 滑油字](https://github.com/NightFurySL2001/WD-XL-font) 的实验性衍生字体，以水平和垂直线条重建圆角与笔画交接处，并保留斜画和45°切角。上图为原版，下图为本字体。
 
 可下载 [TTF](fonts/TTF/)、[OTF](fonts/OTF/) 或包含五个版本的 [TTC](fonts/WD-XLGripfont.ttc)。SC 为简体中文版，TC 为繁体中文版；JP S、JP N、JP 83 分别以 JIS90、JIS2004、JIS83 字形为默认。字体仍在开发，部分字形需要进一步检查。
 

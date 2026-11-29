@@ -1607,7 +1607,7 @@ def main():
     for record in font['name'].names:
         if record.nameID in replacements:
             record.string = replacements[record.nameID].encode(record.getEncoding(), errors='replace')
-    for lang_id, family in ((0x411, '渋水字'), (0x404, '澀水字'), (0xC04, '澀水字'), (0x804, '涩水字')):
+    for lang_id, family in ((0x411, 'WD-XL 摩油字'), (0x404, 'WD-XL 摩油字'), (0xC04, 'WD-XL 摩油字'), (0x804, 'WD-XL 摩油字')):
         for name_id, value in {1: family+' JP S', 4: family+' JP S', 16: family+' JP S'}.items():
             font['name'].setName(value, name_id, 3, 1, lang_id)
     font.save(out)
