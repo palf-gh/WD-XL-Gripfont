@@ -14,6 +14,19 @@ UPSTREAM = Path(os.environ.get('GRIPFONT_UPSTREAM_DIR', ROOT/'.upstream-cache/fo
 def make_otf(source_label, suffix):
     ttf = TTFont(FONT_DIR/'TTF'/f'WD-XLGripfont{suffix}-Regular.ttf')
     otf = TTFont(UPSTREAM/f'WD-XLLubrifont{source_label}-Regular.otf')
+    missing = [name for name in ttf.getGlyphOrder() if name not in otf.getGlyphOrder()]
+    if missing:
+        if any(not name.startswith('cid') for name in missing):
+            raise ValueError(f'{suffix}: added glyphs must use CID names')
+        top = otf['CFF '].cff.topDictIndex[0]
+        chars = top.CharStrings
+        source = otf.getGlyphOrder()[1] if len(otf.getGlyphOrder()) > 1 else otf.getGlyphOrder()[0]
+        otf.setGlyphOrder(otf.getGlyphOrder() + missing)
+        top.charset.extend(missing)
+        for name in missing:
+            chars.charStrings[name] = len(chars.charStringsIndex)
+            chars.charStringsIndex.append(copy.deepcopy(chars[source]))
+            chars.charStringsIndex.fdSelect.gidArray.append(0)
     if otf.getGlyphOrder() != ttf.getGlyphOrder():
         raise ValueError(f'{suffix}: upstream OTF and transformed TTF glyph orders differ')
     glyphs = ttf.getGlyphSet()
@@ -37,6 +50,8 @@ def make_otf(source_label, suffix):
     top.FontBBox = [ttf['head'].xMin,ttf['head'].yMin,ttf['head'].xMax,ttf['head'].yMax]
     for tag in ('name','cmap','hmtx','vmtx','hhea','vhea','OS/2','GSUB','GPOS'):
         otf[tag] = copy.deepcopy(ttf[tag])
+    if missing:
+        otf['maxp'].numGlyphs = len(otf.getGlyphOrder())
     destination=FONT_DIR/'OTF'/f'WD-XLGripfont{suffix}-Regular.otf'
     destination.parent.mkdir(parents=True,exist_ok=True)
     temporary=destination.with_suffix('.tmp')

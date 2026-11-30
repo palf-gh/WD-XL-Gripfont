@@ -26,7 +26,7 @@ Stages (all in this process, nothing read back from earlier outputs):
  6. Validation report.
 """
 from __future__ import annotations
-import json, math, os, sys, time
+import copy, json, math, os, sys, time
 from collections import Counter
 from multiprocessing import Pool
 from pathlib import Path
@@ -37,6 +37,17 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from shapely.geometry import LinearRing, Point, Polygon, box
 from shapely.validation import make_valid
+from kana_repairs import repair as repair_local_geometry
+from shape_repairs import repair as repair_shapes
+from diagonal_repairs import repair as repair_diagonal_transitions
+from chamfer_repairs import repair as repair_source_chamfers
+from top_stem_repairs import repair as repair_top_stems
+from parallel_repairs import repair as repair_collapsed_parallel_edges
+from diacritic_curves import CurvedMarks, sample as sample_curved_mark, wave_contour
+from circumflex_repairs import repair as repair_circumflex
+from ids_repairs import repair as repair_dashed_corners
+from punctuation_repairs import repair as repair_punctuation
+from symbol_curves import SymbolCurves
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -126,6 +137,12 @@ def clean_source(segs):
             t0, t1 = sub(c, a), sub(b, c)
             if math.hypot(*t0) and math.hypot(*t1) and dot(norm(t0), norm(t1)) < -0.5:
                 sg = ('L', a, b)
+            else:
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                length = math.hypot(dx, dy)
+                if (length >= 50 and abs(dx) >= 5 and abs(dy) >= 5
+                        and abs(dx * (c[1] - a[1]) - dy * (c[0] - a[0])) / length <= 1.5):
+                    sg = ('L', a, b)
         out.append(sg)
     if len(out) < 2: return []
     if out[0][1] != out[-1][-1]:
@@ -1234,6 +1251,83 @@ def _init():
     _components = reference_components(_font)
 
 
+def repair_diagonal_stairs(rings, src_lines):
+    """Join short orthogonal steps interrupting two aligned 45-degree edges."""
+    updated = []
+    changed = 0
+    for ring in rings:
+        points = list(ring)
+        if len(points) < 5:
+            updated.append(points)
+            continue
+        for reverse in (False, True):
+            if reverse:
+                points.reverse()
+            for i in range(len(points)):
+                cycle = points[i:] + points[:i]
+                a,b,c,d,e = cycle[:5]
+                first=(b[0]-a[0],b[1]-a[1]); last=(e[0]-d[0],e[1]-d[1])
+                if not (min(abs(first[0]),abs(first[1]),abs(last[0]),abs(last[1])) >= 12
+                        and abs(abs(first[0])-abs(first[1])) <= 3
+                        and abs(abs(last[0])-abs(last[1])) <= 3
+                        and first[0]*last[0] > 0 and first[1]*last[1] > 0
+                        and b[0] == c[0] and c[1] == d[1]
+                        and 3 <= abs(c[1]-b[1]) <= 35 and 3 <= abs(d[0]-c[0]) <= 35):
+                    continue
+                dx,dy=e[0]-a[0],e[1]-a[1]
+                if abs(abs(dx)-abs(dy)) > 4:
+                    continue
+                end=(e[0],a[1]+(abs(dx) if dy>0 else -abs(dx)))
+                candidate=[a,end]+cycle[5:]
+                if len(candidate)>=3 and LinearRing(candidate).is_simple:
+                    points=candidate;changed+=1;break
+            if reverse:
+                points.reverse()
+        updated.append(points)
+    return updated, changed
+
+
+def repair_slanted_needle(rings, src_lines):
+    """Replace a narrow vertical spike using a nearby source slanted edge."""
+    updated=[]
+    changed=0
+    for ring in rings:
+        points=list(ring)
+        if len(points) < 6:
+            updated.append(points)
+            continue
+        for reverse in (False,True):
+            if reverse: points.reverse()
+            for i in range(len(points)):
+                cycle=points[i:]+points[:i]
+                prev,a,b,c,d,next_point=cycle[:6]
+                if not (a[1]==b[1] and b[0]==c[0] and c[1]==d[1]
+                        and 8<=b[0]-a[0]<=25 and 100<=b[1]-c[1]<=220
+                        and 70<=d[0]-c[0]<=180 and abs(prev[0]-a[0])<=12
+                        and a[1]-prev[1]>=200 and next_point[0]==d[0] and next_point[1]>d[1]):
+                    continue
+                matches=[]
+                for p,q in src_lines:
+                    dx,dy=q[0]-p[0],q[1]-p[1]
+                    if abs(dy)<180 or not .15<=abs(dx/dy)<=.40 or dx*dy>=0:
+                        continue
+                    if not min(p[1],q[1])<=a[1]<=max(p[1],q[1]):
+                        continue
+                    outer=p[0]+(a[1]-p[1])*dx/dy
+                    if not 60<=outer-a[0]<=140:
+                        continue
+                    x=round(a[0]+(c[1]-a[1])*dx/dy)
+                    if c[0]+8<=x<=d[0]-35:
+                        matches.append(x)
+                if len(matches)==1:
+                    candidate=[prev,a,(matches[0],c[1])]+cycle[4:]
+                    if len(candidate)>=3 and LinearRing(candidate).is_simple:
+                        points=candidate;changed+=1;break
+            if reverse:points.reverse()
+        updated.append(points)
+    return updated,changed
+
+
 def repair_shoulder(rings, src_lines):
     """Recover a rectangular projection above a 45-degree shoulder."""
     updated = []
@@ -1281,6 +1375,7 @@ def convert_glyph(name):
     gs[name].draw(pen)
     contours = [clean_source(c) for c in pen.contours if c]
     contours = [c for c in contours if c and abs(Polygon(poly_of(c)).area) >= 20]
+    raw_contours = pen.contours
     log = Counter()
     rings, src_rings = [], []
     levels_x, levels_y = set(), set()
@@ -1351,6 +1446,9 @@ def convert_glyph(name):
         ('pointed', lambda r: pointed_counter_ends(r, src_rings)),
         ('axis2', lambda r: (axis_align(r, lx, ly, src_lines), 0)),
         ('shoulder', lambda r: repair_shoulder(r, src_lines)),
+        ('diagonal-stairs', lambda r: repair_diagonal_stairs(r, src_lines)),
+        ('slanted-needle', lambda r: repair_slanted_needle(r, src_lines)),
+        ('local-geometry', lambda r: repair_local_geometry(r, src_lines)),
     ]
     rank = {'ok': 0, 'touch': 1, 'overlap': 2, 'invalid': 3}
     for tag, fn in stages:
@@ -1362,6 +1460,47 @@ def convert_glyph(name):
         rings, state = new, ns
         if tag == 'parallel' and count: log['parallel-stroke'] += count
         if tag == 'shoulder' and count: log['rectangular-shoulder'] += count
+        if tag in ('diagonal-stairs', 'slanted-needle', 'local-geometry') and count: log[tag] += count
+    new, counts = repair_shapes(rings, src_rings, contours)
+    ns = overlap_state(new)
+    if rank[ns] <= rank[state]:
+        rings, state = new, ns
+        for key, value in counts.items(): log[key] += value
+    new, count = repair_diagonal_transitions(rings, contours)
+    ns = overlap_state(new)
+    if rank[ns] <= rank[state]:
+        rings, state = new, ns
+        if count: log['diagonal-transition'] += count
+    new, count = repair_source_chamfers(rings, src_rings, contours)
+    ns = overlap_state(new)
+    if rank[ns] <= rank[state]:
+        rings, state = new, ns
+        if count: log['source-chamfer'] += count
+    new, count = repair_top_stems(rings, contours)
+    ns = overlap_state(new)
+    if rank[ns] <= rank[state]:
+        rings, state = new, ns
+        if count: log['slanted-top-stem'] += count
+    new, count = repair_collapsed_parallel_edges(rings, contours)
+    ns = overlap_state(new)
+    if rank[ns] <= rank[state]:
+        rings, state = new, ns
+        if count: log['collapsed-parallel-edge'] += count
+    new, count = repair_circumflex(rings, contours)
+    ns = overlap_state(new)
+    if rank[ns] <= rank[state]:
+        rings, state = new, ns
+        if count: log['circumflex'] += count
+    new, count = repair_dashed_corners(rings, contours)
+    ns = overlap_state(new)
+    if rank[ns] <= rank[state]:
+        rings, state = new, ns
+        if count: log['dashed-corner'] += count
+    new, counts = repair_punctuation(rings, raw_contours)
+    ns = overlap_state(new)
+    if rank[ns] <= rank[state]:
+        rings, state = new, ns
+        for key, value in counts.items(): log[key] += value
     for comp in _components:
         new, n = comp.apply(contours, rings)
         if n:
@@ -1519,19 +1658,24 @@ def unsupported_diagonals(rings, src_lines):
     """Slanted edges (not H, V or 45°) at least 15 units long with no straight
     source line within 6 units of their midpoint: diagonals made up by the
     conversion."""
+    return unsupported_edges(((p, q) for r in rings
+                              for p, q in zip(r, r[1:] + r[:1])), src_lines)
+
+
+def unsupported_edges(edges, src_lines):
+    """Count unsupported straight edges, never sampled pieces of curves."""
     n = 0
-    for r in rings:
-        for p, q in zip(r, r[1:] + r[:1]):
-            v = sub(q, p)
-            if math.hypot(*v) < 15 or axis_of(v, 1.0) or is45(v, 2.0): continue
-            mid = mul(add(p, q), 0.5)
-            ok = False
-            for (s, e) in src_lines:
-                w = sub(e, s); L = math.hypot(*w)
-                t = max(0, min(1, dot(sub(mid, s), w) / (L * L)))
-                if math.dist(mid, add(s, mul(w, t))) <= 6:
-                    ok = True; break
-            if not ok: n += 1
+    for p, q in edges:
+        v = sub(q, p)
+        if math.hypot(*v) < 15 or axis_of(v, 1.0) or is45(v, 2.0): continue
+        mid = mul(add(p, q), 0.5)
+        ok = False
+        for (s, e) in src_lines:
+            w = sub(e, s); L = math.hypot(*w)
+            t = max(0, min(1, dot(sub(mid, s), w) / (L * L)))
+            if math.dist(mid, add(s, mul(w, t))) <= 6:
+                ok = True; break
+        if not ok: n += 1
     return n
 
 
@@ -1544,11 +1688,48 @@ def main():
     font = TTFont(SOURCE)
     glyf = font['glyf']
     cmap = font.getBestCmap()
+    # U+301C is missing upstream.  It needs its own curved glyph because the
+    # standalone fullwidth tilde intentionally keeps the angular treatment.
+    wave_specs = []
+    if 0x301C not in cmap and 0xFF5E in cmap:
+        tilde_name = cmap[0xFF5E]
+        vertical_lookups = {i for record in font['GSUB'].table.FeatureList.FeatureRecord
+                            if record.FeatureTag in ('vert', 'vrt2')
+                            for i in record.Feature.LookupListIndex}
+        vertical_maps = []
+        for index in vertical_lookups:
+            lookup = font['GSUB'].table.LookupList.Lookup[index]
+            for subtable in lookup.SubTable:
+                mapping = getattr(subtable, 'mapping', None)
+                if mapping and tilde_name in mapping:
+                    vertical_maps.append(mapping)
+        vertical_sources = {mapping[tilde_name] for mapping in vertical_maps}
+        if len(vertical_sources) != 1:
+            raise ValueError('Cannot determine a unique vertical wave source')
+        wave_specs = [('uni301C', tilde_name, False),
+                      ('uni301C.vert', next(iter(vertical_sources)), True)]
+        if any(name in glyf for name, _, _ in wave_specs):
+            raise ValueError('Wave dash glyph name already exists')
+        original_order = list(font.getGlyphOrder())
+        for name, source_name, _ in wave_specs:
+            glyf[name] = copy.deepcopy(glyf[source_name])
+            for table in ('hmtx', 'vmtx'):
+                font[table][name] = font[table][source_name]
+        font.setGlyphOrder(original_order + [name for name, _, _ in wave_specs])
+        for table in font['cmap'].tables:
+            if table.isUnicode() and table.format in (4, 12):
+                table.cmap[0x301C] = wave_specs[0][0]
+        for mapping in vertical_maps:
+            mapping[wave_specs[0][0]] = wave_specs[1][0]
+        cmap = font.getBestCmap()
     reverse = {}
     for code, n in cmap.items(): reverse.setdefault(n, code)
-    names = [n for n in font.getGlyphOrder() if not glyf[n].isComposite() and glyf[n].numberOfContours > 0]
+    added_names = {name for name, _, _ in wave_specs}
+    names = [n for n in font.getGlyphOrder() if n not in added_names
+             and not glyf[n].isComposite() and glyf[n].numberOfContours > 0]
     if only:
         wanted = {cmap[ord(c)] for c in only if ord(c) in cmap}
+        wanted.update(source_name for _, source_name, _ in wave_specs)
         names = [n for n in names if n in wanted]
     designed = {cmap[ord(c)]: c for c in DESIGNS}
     names_auto = [n for n in names if n not in designed]
@@ -1570,15 +1751,79 @@ def main():
             if g.numberOfContours:
                 g.recalcBounds(glyf); src_vm[n] = font['vmtx'][n][1] + g.yMax
     gs = font.getGlyphSet()
-    def install(name, rings):
-        pen = TTGlyphPen(gs)
-        for r in rings:
-            pen.moveTo(r[0])
-            for p in r[1:]: pen.lineTo(p)
-            pen.closePath()
-        g = pen.glyph(); g.recalcBounds(glyf); glyf[name] = g
+    # Keep a separate, unmodified source: some destination glyphs have already
+    # been replaced by the time later glyphs are installed.
+    source_font = TTFont(SOURCE)
+    source_glyphs = source_font.getGlyphSet()
+    curved_marks = CurvedMarks(source_font, Segments, clean_source)
+    symbols = SymbolCurves(source_font, Segments, clean_source)
+    source_cmap = source_font.getBestCmap()
+    standalone_tildes = {source_cmap[c] for c in (0x007E, 0xFF5E) if c in source_cmap}
+    state_rank = {'ok': 0, 'touch': 1, 'overlap': 2, 'invalid': 3}
+
+    def install(name, rings, preserve_curves=True, source_name=None, wave_vertical=None):
+        replacements = {}
+        if preserve_curves and name not in standalone_tildes:
+            source_pen = Segments(source_glyphs)
+            source_glyphs[source_name or name].draw(source_pen)
+            contours = [clean_source(c) for c in source_pen.contours if c]
+            if wave_vertical is not None:
+                if len(contours) != 1 or len(rings) != 1:
+                    raise ValueError('Expected a single wave contour')
+                preserved = wave_contour(contours[0], rings[0], vertical=wave_vertical)
+                if preserved is None:
+                    raise ValueError('Unable to restore a valid wave contour')
+                replacements = {0: preserved}
+            else:
+                replacements = curved_marks.replacements(contours, rings)
+                for i, segments in symbols.replacements(contours, rings).items():
+                    replacements.setdefault(i, segments)
+            trial = [sample_curved_mark(replacements[i]) if i in replacements else r
+                     for i, r in enumerate(rings)]
+            if state_rank[overlap_state(trial)] > state_rank[overlap_state(rings)]:
+                replacements = {}
+
+        def write_glyph(curves):
+            pen = TTGlyphPen(gs)
+            for i, r in enumerate(rings):
+                if i in curves:
+                    segments = curves[i]
+                    pen.moveTo(segments[0][1])
+                    for segment in segments:
+                        if segment[0] == 'Q': pen.qCurveTo(segment[2], segment[3])
+                        else: pen.lineTo(segment[-1])
+                else:
+                    pen.moveTo(r[0])
+                    for point in r[1:]: pen.lineTo(point)
+                pen.closePath()
+            g = pen.glyph(); g.recalcBounds(glyf); glyf[name] = g
+
+        write_glyph(replacements)
+        if replacements:
+            # Validate the actual rounded TrueType control points, not only the
+            # floating-point trial used by the matcher.
+            actual_pen = Segments(gs)
+            gs[name].draw(actual_pen)
+            actual = [poly_of(c) for c in actual_pen.contours if c]
+            if state_rank[overlap_state(actual)] <= state_rank[overlap_state(rings)]:
+                return actual, len(replacements)
+            write_glyph({})
+        return rings, 0
+
     for name, (rings, log) in results.items():
-        if rings: install(name, rings)
+        if rings:
+            actual, count = install(name, rings)
+            if count:
+                log['preserved-curved-mark'] = count
+                results[name] = (actual, log)
+    for wave_name, source_name, vertical in wave_specs:
+        rings, _ = results[source_name]
+        actual, count = install(wave_name, rings, source_name=source_name,
+                                wave_vertical=vertical)
+        if count != 1:
+            raise ValueError('Wave curve failed topology validation')
+        results[wave_name] = (actual, {'preserved-curved-mark': count,
+                                      'added-wave-dash': 1})
     for name, ch in designed.items():
         if name not in names: continue
         contours = DESIGNS[ch]
@@ -1588,7 +1833,7 @@ def main():
             depth = sum(1 for j, p in enumerate(polys) if j != i and p.contains(polys[i]))
             if LinearRing(c).is_ccw != (depth % 2 == 0): c = c[::-1]
             fixed.append(c)
-        install(name, fixed)
+        install(name, fixed, preserve_curves=False)
         results[name] = (fixed, {'designed': 1})
     # metrics
     for n in font.getGlyphOrder():
@@ -1615,25 +1860,55 @@ def main():
     src = TTFont(SOURCE); new = TTFont(out)
     rep = {'glyphs_converted': len(results), 'seconds': round(time.time() - t0, 1)}
     rep['cmap_identical'] = new.getBestCmap() == src.getBestCmap()
+    expected_cmap = dict(src.getBestCmap())
+    if wave_specs:
+        expected_cmap[0x301C] = wave_specs[0][0]
+    rep['cmap_matches_expected'] = new.getBestCmap() == expected_cmap
     rep['glyph_order_identical'] = new.getGlyphOrder() == src.getGlyphOrder()
+    rep['glyph_order_matches_expected'] = new.getGlyphOrder() == (
+        src.getGlyphOrder() + [name for name, _, _ in wave_specs])
     rep['advances_identical'] = all(new['hmtx'][n][0] == src['hmtx'][n][0] for n in src.getGlyphOrder()) and \
         all(new['vmtx'][n][0] == src['vmtx'][n][0] for n in src.getGlyphOrder())
     rep['name_matches_project'] = new['name'].getDebugName(1) == 'WD-XL Gripfont JP S'
     rep['family_name'] = new['name'].getDebugName(1)
     rep['gsub_gpos_identical'] = all(new[t].compile(new) == src[t].compile(src) for t in ('GSUB', 'GPOS'))
-    curves = sum(1 for n in names if any(not (f & 1) for f in new['glyf'][n].flags))
+    expected_gsub = copy.deepcopy(new['GSUB'])
+    if wave_specs:
+        for lookup in expected_gsub.table.LookupList.Lookup:
+            for subtable in lookup.SubTable:
+                mapping = getattr(subtable, 'mapping', None)
+                if mapping and mapping.get(wave_specs[0][0]) == wave_specs[1][0]:
+                    del mapping[wave_specs[0][0]]
+    rep['gsub_gpos_matches_expected'] = (
+        expected_gsub.compile(new) == src['GSUB'].compile(src)
+        and new['GPOS'].compile(new) == src['GPOS'].compile(src))
+    curves = sum(1 for n in names + [name for name, _, _ in wave_specs]
+                 if any(not (f & 1) for f in new['glyf'][n].flags))
     rep['glyphs_with_curves'] = curves
     totals = Counter()
     per = {}
     invalid, overlap, touch, unsupported = [], [], [], Counter()
     sgs = src.getGlyphSet()
+    ngs = new.getGlyphSet()
+    wave_sources = {name: source_name for name, source_name, _ in wave_specs}
     for name, (rings, log) in results.items():
         totals.update(log)
+        output_segments = None
+        if log.get('preserved-curved-mark'):
+            output_pen = Segments(ngs)
+            ngs[name].draw(output_pen)
+            output_segments = output_pen.contours
+            rings = [poly_of(c) for c in output_segments if c]
         st = overlap_state(rings)
         {'invalid': invalid, 'overlap': overlap, 'touch': touch}.get(st, []).append(name)
-        pen = Segments(sgs); sgs[name].draw(pen)
+        source_name = wave_sources.get(name, name)
+        pen = Segments(sgs); sgs[source_name].draw(pen)
         src_lines = [(s[1], s[2]) for c in pen.contours for s in c if s[0] == 'L' and math.dist(s[1], s[2]) >= 4]
-        u = unsupported_diagonals(rings, src_lines)
+        if output_segments is not None:
+            u = unsupported_edges(((s[1], s[-1]) for c in output_segments
+                                   for s in c if s[0] == 'L'), src_lines)
+        else:
+            u = unsupported_diagonals(rings, src_lines)
         if u: unsupported[name] = u
         per[name] = {'char': chr(reverse[name]) if name in reverse else None, **log,
                      'unsupported_diagonals': u}
@@ -1654,7 +1929,7 @@ def main():
         'unsupported_top': chars([n for n, _ in unsupported.most_common(200)]),
         'unclassified_curve_only': chars([n for n, (r, l) in results.items() if l.get('unclassified-rect')][:200]),
     }
-    tag = 'only' if only else 'full'
+    tag = args.get('report-tag', 'only' if only else 'full')
     (HERE / f'report-{tag}.json').write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding='utf-8')
     (HERE / f'glyph-log-{tag}.json').write_text(json.dumps(per, ensure_ascii=False), encoding='utf-8')
     print(json.dumps(rep, ensure_ascii=True, indent=1))

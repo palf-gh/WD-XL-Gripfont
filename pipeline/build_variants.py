@@ -57,7 +57,9 @@ def main():
     for label, (source_label, suffix, family_suffix) in EDITIONS.items():
         source_path = args.source_dir/'TTF'/f'WD-XLLubrifont{source_label}-Regular.ttf'
         font = TTFont(source_path)
-        if font.getGlyphOrder() != transformed.getGlyphOrder():
+        expected_order = font.getGlyphOrder() + [
+            name for name in transformed.getGlyphOrder() if name not in font.getGlyphOrder()]
+        if expected_order != transformed.getGlyphOrder():
             raise ValueError(f'{label}: glyph order differs from transformed font')
         if font.reader['glyf'] != jps.reader['glyf']:
             raise ValueError(f'{label}: source outlines differ from JPS')
@@ -72,6 +74,51 @@ def main():
         expected_map = {code: substitutions.get(glyph, glyph) for code, glyph in original_map.items()}
         for tag in ('glyf', 'hmtx', 'vmtx'):
             font[tag] = copy.deepcopy(transformed[tag])
+        source_order = font.getGlyphOrder()
+        if transformed.getGlyphOrder() != source_order:
+            font.setGlyphOrder(transformed.getGlyphOrder())
+        cids = [int(name[3:]) for name in source_order
+                if name.startswith('cid') and name[3:].isdigit()]
+        next_cid = max(cids) + 1 if cids else 0
+        added = {}
+        for glyph in transformed.getGlyphOrder():
+            if glyph in source_order:
+                continue
+            while f'cid{next_cid:05d}' in source_order or f'cid{next_cid:05d}' in added.values():
+                next_cid += 1
+            added[glyph] = f'cid{next_cid:05d}'
+            next_cid += 1
+        if added:
+            order = [added.get(name, name) for name in transformed.getGlyphOrder()]
+            glyphs = font['glyf'].glyphs
+            metrics = {tag: dict(font[tag].metrics) for tag in ('hmtx', 'vmtx')}
+            font['glyf'].glyphs = {added.get(n, n): glyphs[n] for n in transformed.getGlyphOrder()}
+            for tag in ('hmtx', 'vmtx'):
+                font[tag].metrics = {added.get(n, n): metrics[tag][n] for n in transformed.getGlyphOrder()}
+            font.setGlyphOrder(order)
+        for code, glyph in transformed.getBestCmap().items():
+            if code not in expected_map:
+                expected_map[code] = added.get(glyph, glyph)
+                for table in font['cmap'].tables:
+                    if table.isUnicode() and table.format in (4, 12):
+                        table.cmap[code] = expected_map[code]
+        for lookup, source_lookup in zip(font['GSUB'].table.LookupList.Lookup,
+                                         transformed['GSUB'].table.LookupList.Lookup):
+            for subtable, source_table in zip(lookup.SubTable, source_lookup.SubTable):
+                target = getattr(subtable, 'mapping', None)
+                origin = getattr(source_table, 'mapping', None)
+                if target is None or origin is None:
+                    continue
+                for key, value in origin.items():
+                    mapped_key = added.get(key, key)
+                    if isinstance(value, str):
+                        mapped = added.get(value, value)
+                    elif isinstance(value, (list, tuple)):
+                        mapped = type(value)(added.get(item, item) for item in value)
+                    else:
+                        continue
+                    if mapped_key not in target:
+                        target[mapped_key] = mapped
         apply_names(font, suffix, family_suffix)
         destination = FONT_DIR/f'WD-XLGripfont{suffix}-Regular.ttf'
         temporary = destination.with_suffix('.tmp')
@@ -85,7 +132,8 @@ def main():
         temporary.replace(destination)
         output[label] = {'filename': destination.name, 'glyphs': len(check.getGlyphOrder()),
                          'characters': len(expected_map),
-                         'jis83_default_changes': sum(original_map[c] != g for c,g in expected_map.items()),
+                         'jis83_default_changes': sum(original_map[c] != g for c, g in expected_map.items()
+                                                      if c in original_map),
                          'sha256': hashlib.sha256(destination.read_bytes()).hexdigest()}
         print(label, output[label]['characters'], output[label]['jis83_default_changes'])
     (ROOT/'pipeline/variants-report.json').write_text(json.dumps(output, indent=2), encoding='utf-8')

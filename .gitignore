@@ -9,3 +9,13 @@ pipeline/buildcheck.ttf
 pipeline/report-*.json
 pipeline/glyph-log-*.json
 pipeline/variants-report.json
+.commandcode/
+pipeline/audit-*.png
+pipeline/symbol-repair-comparison.png
+pipeline/punctuation-repair-comparison.png
+pipeline/indirect-symbols-comparison.png
+pipeline/*-comparison.png
+pipeline/*-preview.png
+pipeline/*-specimen*.png
+pipeline/diacritic-points.png
+pipeline/punctuation-comparison/
